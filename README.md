@@ -1,72 +1,66 @@
-# React Canvas Drawing Tool
+# System Design Canvas
 
-Welcome to the React Canvas Drawing Tool! This is a versatile drawing application built with ReactJS, offering a range of features to unleash your creativity. Whether you're an artist or just looking for a fun way to express yourself, this tool has got you covered.
+A collaborative, infinite canvas for developers to design system architectures in real time. Draw services, databases, queues, decisions, and connectors; pan & zoom; label everything; undo/redo; export/import. Multiple people can join the same room via a share link and see each other's cursors and edits live.
 
-![Screenshot](screenshot.png)
+## Run locally
 
-## Want to try it out ?
+1. Install dependencies.
 
-[Click here: https://vikas-kukreti.github.io/react-canvas-draw/](https://vikas-kukreti.github.io/react-canvas-draw/)
+   ```bash
+   npm install
+   ```
+
+2. Start the sync server and the Vite dev server together.
+
+   ```bash
+   npm run dev
+   ```
+
+   Or run them separately:
+
+   ```bash
+   npm run server   # WebSocket sync server on :8081
+   npm start        # Vite dev server on :3000 (proxies /ws to :8081)
+   ```
+
+3. Open http://localhost:3000, share the room link in the top bar.
+
+## Production
+
+```bash
+npm run build
+PORT=8081 npm run server   # serves ./dist and the WebSocket endpoint
+```
+
+## Tests
+
+```bash
+npm test          # Vitest, single run
+npm run test:watch
+```
+
+## Stack
+
+React 19 · Vite 8 · Vitest 5 · `ws` (Node sync server). No UI/state libraries — the canvas and collaboration layer are dependency-free.
 
 ## Features
 
-### 1. Pen Tool
+- Shapes: rectangle, service box, ellipse, decision diamond, database cylinder, text.
+- Connectors: arrows and lines that glue to shapes.
+- Pan, zoom, dot grid, multi-select, move, resize.
+- Per-user undo/redo, delete, clear.
+- Real-time collaboration: live cursors, op sync, presence.
+- Export/import JSON (v2) and PNG. Legacy v1 exports are best-effort imported.
 
-Draw freely with the pen tool, allowing you to create intricate designs with precision.
+## Keyboard shortcuts
 
-### 2. Rectangle Tool
+`V` select · `H` pan · `P` pen · `R` rect · `S` service box · `O` ellipse · `D` diamond · `B` database · `A` arrow · `L` line · `T` text · `Del` delete · `Ctrl/Cmd+Z` undo · `Ctrl/Cmd+Shift+Z` redo · `Ctrl/Cmd+0` fit · `Ctrl/Cmd +/−` zoom.
 
-Easily draw rectangles on the canvas, perfect for creating structured shapes and patterns.
+## Architecture
 
-### 3. Circle Tool
-
-Create perfect circles effortlessly using the circle tool, adding a touch of symmetry to your artwork.
-
-### 4. Color Tool
-
-Choose from a wide range of colors to bring your drawings to life. The color tool lets you express your creativity with a vibrant palette.
-
-### 5. Movable Canvas
-
-Navigate and explore your canvas with ease. The tool provides a movable canvas to focus on specific areas of your artwork.
-
-### 6. Undo and Redo Feature
-
-Made a mistake? No worries! The undo and redo features allow you to easily correct and experiment with different ideas.
-
-### 7. Cross Platform
-
-Works seamlessly on both touch-based inputs and mouse interactions!
-
-### 8. Export and Import Drawn Canvas
-
-Save your masterpieces! Export your drawings to ediate json format and import them back to continue your work later.
-
-## Getting Started
-
-1. Clone the repository.
-   ```bash
-   git clone https://github.com/your-username/react-canvas-drawing-tool.git
-   ```
-2. Install dependencies.
-   ```bash
-   cd react-canvas-drawing-tool
-   npm install
-   ```
-3. Run the development server.
-   ```bash
-   npm start
-   ```
-
-## Note
-**This is still in early stages of development, architecture changes are expected which might break the import feature for old exported drawings.**
-
-## Like it ?
-
-- Contribute by raising a Pull Request
-- Give it a Star ⭐
-
-## Connect with me
-
-- [Write a mail at vikaskukreti10@gmail.com](mailto:vikaskukreti10@gmail.com)
-- [LinkedIn: https://www.linkedin.com/in/vikas-kukreti/](https://www.linkedin.com/in/vikas-kukreti/)
+- `src/Canvas.jsx` — interaction, camera, object model application, collab wiring.
+- `src/diagram/objects.js` — shapes, arrows, hit-testing, drawing, import/export.
+- `src/collab.js` — WebSocket client.
+- `server/index.js` — room state, op relay, cursor relay, static serving of `dist/`.
+- `src/components.jsx` — toolbar and top bar.
+- `vite.config.mjs` — Vite build + dev WS proxy + Vitest config.
