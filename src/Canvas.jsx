@@ -1980,6 +1980,16 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
     draw();
   }, [darkCanvas]);
 
+  // The minimap canvas is only mounted once the board has content. Paint it
+  // as soon as it exists (bypassing the redraw throttle) so a reload of a
+  // non-empty room doesn't leave an unpainted, transparent minimap.
+  useEffect(() => {
+    if (!docCount) return;
+    minimapAtRef.current = performance.now() - 1000;
+    drawMinimap();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docCount]);
+
   const peerCount = Object.keys(peers).length;
   useEffect(() => {
     if (!peerCount) return undefined;
