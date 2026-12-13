@@ -370,7 +370,18 @@ const App = () => {
           </div>
         ))}
       </div>
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={paletteActions} />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        actions={viewOnly
+          ? paletteActions.filter(
+              (a) =>
+                !["Edit", "Tools", "Danger", "Templates"].includes(a.group) &&
+                a.id !== "import" &&
+                a.id !== "copy-link"
+            )
+          : paletteActions}
+      />
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
