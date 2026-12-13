@@ -12,6 +12,9 @@
 /build
 /dist
 
+# persisted diagram rooms
+/data
+
 # misc
 .DS_Store
 .env.local

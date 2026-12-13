@@ -33,11 +33,11 @@ describe("Toolbar", () => {
     const onTool = vi.fn();
     render(<Toolbar {...toolbarProps} onTool={onTool} />);
 
-    for (const name of [/Select/, /Rectangle/, /Service box/, /Database/, /Arrow/, /Text/]) {
+    for (const name of ["Select (key: V)", "Rectangle (key: R)", "Service box (key: S)", "Database (key: B)", "Arrow (key: A)", "Text (key: T)"]) {
       expect(screen.getByTitle(name)).toBeInTheDocument();
     }
 
-    await user.click(screen.getByTitle(/Rectangle/));
+    await user.click(screen.getByTitle("Rectangle (key: R)"));
     expect(onTool).toHaveBeenCalledWith(TOOLS.RECT);
   });
 

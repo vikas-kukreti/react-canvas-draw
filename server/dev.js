@@ -16,5 +16,5 @@ const srv = spawn("node", ["server/index.js"], {
 const kill = () => { cra.kill(); srv.kill(); process.exit(); };
 process.on("SIGINT", kill);
 process.on("SIGTERM", kill);
-cra.on("exit", (c) => { if (c !== 0) console.log("react-scripts exited", c); });
+cra.on("exit", (c) => { if (c !== 0) console.log("vite exited", c); });
 srv.on("exit", (c) => { if (c !== 0) console.log("server exited", c); });

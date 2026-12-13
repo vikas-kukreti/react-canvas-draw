@@ -5,6 +5,8 @@ const uid = () =>
     ? crypto.randomUUID().slice(0, 12)
     : Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
+export const newObjectId = uid;
+
 /**
  * Shape kind: rect | rounded | ellipse | diamond | db | text | arrow | pen
  *
@@ -55,12 +57,16 @@ export const isArrow = (o) => o.type === "arrow" || o.type === "line";
 /** Bounding box of any object (arrows/pen resolve their live geometry). */
 export const objectBounds = (obj, doc) => {
   if (isArrow(obj)) {
-    const [x1, y1] = resolveAnchor(obj.from, doc);
-    const [x2, y2] = resolveAnchor(obj.to, doc);
+    const pts = arrowPoints(obj, doc);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [x, y] of pts) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
     const pad = (obj.sw || 2) + 6;
-    const minX = Math.min(x1, x2) - pad;
-    const minY = Math.min(y1, y2) - pad;
-    return { x: minX, y: minY, w: Math.max(x1, x2) + pad - minX, h: Math.max(y1, y2) + pad - minY };
+    return { x: minX - pad, y: minY - pad, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 };
   }
   if (obj.type === "pen") {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -83,6 +89,80 @@ export const resolveAnchor = (anchor, doc) => {
     if (shape) return [shape.x + anchor.fx * shape.w, shape.y + anchor.fy * shape.h];
   }
   return [anchor.x || 0, anchor.y || 0];
+};
+
+/** Where a ray from the shape's centre toward (tx, ty) crosses its border. */
+const borderPoint = (shape, tx, ty) => {
+  const cx = shape.x + shape.w / 2;
+  const cy = shape.y + shape.h / 2;
+  const dx = tx - cx;
+  const dy = ty - cy;
+  if (!dx && !dy) return [cx, cy];
+  const hw = Math.max(shape.w / 2, 0.001);
+  const hh = Math.max(shape.h / 2, 0.001);
+
+  if (shape.type === "ellipse") {
+    const t = 1 / Math.hypot(dx / hw, dy / hh);
+    return [cx + dx * t, cy + dy * t];
+  }
+  if (shape.type === "diamond") {
+    const t = 1 / (Math.abs(dx) / hw + Math.abs(dy) / hh);
+    return [cx + dx * t, cy + dy * t];
+  }
+  const txEdge = dx ? hw / Math.abs(dx) : Infinity;
+  const tyEdge = dy ? hh / Math.abs(dy) : Infinity;
+  const t = Math.min(txEdge, tyEdge);
+  return [cx + dx * t, cy + dy * t];
+};
+
+const clipAnchor = (anchor, doc, toward) => {
+  const raw = resolveAnchor(anchor, doc);
+  if (!anchor?.id || !doc) return raw;
+  const shape = doc.find((o) => o.id === anchor.id && isBoxLike(o));
+  if (!shape) return raw;
+  return borderPoint(shape, toward[0], toward[1]);
+};
+
+/** Orthogonal route between two points. */
+const elbowPoints = (a, b) => {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    const mx = (a[0] + b[0]) / 2;
+    return [a, [mx, a[1]], [mx, b[1]], b];
+  }
+  const my = (a[1] + b[1]) / 2;
+  return [a, [a[0], my], [b[0], my], b];
+};
+
+/** Resolved polyline for an arrow/line, clipped to attached shapes. */
+export const arrowPoints = (obj, doc) => {
+  const rawFrom = resolveAnchor(obj.from, doc);
+  const rawTo = resolveAnchor(obj.to, doc);
+  const from = clipAnchor(obj.from, doc, rawTo);
+  const to = clipAnchor(obj.to, doc, rawFrom);
+  if (obj.route === "elbow") return elbowPoints(from, to);
+  return [from, to];
+};
+
+export const arrowMidpoint = (points) => {
+  if (!points.length) return [0, 0];
+  let total = 0;
+  for (let i = 1; i < points.length; i++) {
+    total += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  }
+  let remaining = total / 2;
+  for (let i = 1; i < points.length; i++) {
+    const [x1, y1] = points[i - 1];
+    const [x2, y2] = points[i];
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    if (remaining <= len) {
+      const t = len ? remaining / len : 0;
+      return [x1 + (x2 - x1) * t, y1 + (y2 - y1) * t];
+    }
+    remaining -= len;
+  }
+  return points[points.length - 1];
 };
 
 /** Which shape sits under a world point (topmost first), or null. */
@@ -210,10 +290,18 @@ const wrapText = (ctx, text, maxWidth) => {
   return lines;
 };
 
-export const drawObject = (ctx, obj, doc) => {
+const inkFor = (obj, dark) => {
+  if (!dark) return obj.stroke || "#1f2328";
+  // A light fill keeps dark ink readable; only lift ink on dark backgrounds.
+  if (obj.fill && !isDarkInk(obj.fill)) return obj.stroke || "#1f2328";
+  return readableInk(obj.stroke, true);
+};
+
+export const drawObject = (ctx, obj, doc, opts = {}) => {
+  const ink = inkFor(obj, opts.dark);
   ctx.save();
-  ctx.strokeStyle = obj.stroke;
-  ctx.fillStyle = obj.fill || obj.stroke;
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = obj.fill || ink;
   ctx.lineWidth = obj.sw || 2;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -233,7 +321,7 @@ export const drawObject = (ctx, obj, doc) => {
     }
     if (obj.text) {
       ctx.font = `600 ${obj.fs || 16}px "Segoe UI", system-ui, sans-serif`;
-      ctx.fillStyle = obj.stroke;
+      ctx.fillStyle = ink;
       ctx.textBaseline = "middle";
       ctx.textAlign = "center";
       const lines = wrapText(ctx, obj.text, obj.w - 12);
@@ -245,21 +333,33 @@ export const drawObject = (ctx, obj, doc) => {
       }
     }
   } else if (isArrow(obj)) {
-    const [x1, y1] = resolveAnchor(obj.from, doc);
-    const [x2, y2] = resolveAnchor(obj.to, doc);
+    const pts = arrowPoints(obj, doc);
+    applyDash(ctx, obj);
     ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
     ctx.stroke();
-    if (obj.head) drawArrowHead(ctx, x1, y1, x2, y2, obj);
+    ctx.setLineDash([]);
+    if (obj.head) {
+      const [x1, y1] = pts[pts.length - 2];
+      const [x2, y2] = pts[pts.length - 1];
+      drawArrowHead(ctx, x1, y1, x2, y2, obj);
+    }
+    if (obj.headStart) {
+      const [x1, y1] = pts[1];
+      const [x2, y2] = pts[0];
+      drawArrowHead(ctx, x1, y1, x2, y2, obj);
+    }
+    if (obj.label) drawArrowLabel(ctx, obj, pts, ink, opts.dark);
   } else if (obj.type === "pen") {
     const pts = obj.points;
     if (pts.length > 1) {
+      applyDash(ctx, obj);
       ctx.beginPath();
       ctx.moveTo(pts[0][0], pts[0][1]);
-      ctx.lineTo(pts[0][0], pts[0][1]);
       for (const [px, py] of pts) ctx.lineTo(px, py);
       ctx.stroke();
+      ctx.setLineDash([]);
     }
   }
   ctx.restore();
@@ -276,8 +376,48 @@ const drawArrowHead = (ctx, x1, y1, x2, y2, obj) => {
   ctx.stroke();
 };
 
-export const drawDoc = (ctx, doc) => {
-  for (const o of doc) drawObject(ctx, o, doc);
+const applyDash = (ctx, obj) => {
+  if (!obj.dash) {
+    ctx.setLineDash([]);
+    return;
+  }
+  const parts = obj.dash
+    .split(/[ ,]+/)
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n >= 0);
+  ctx.setLineDash(parts.length ? parts : []);
+};
+
+const isDarkInk = (hex) => {
+  if (typeof hex !== "string" || !/^#[0-9a-fA-F]{3,8}$/.test(hex)) return false;
+  let h = hex.slice(1);
+  if (h.length === 3) h = h.split("").map((c) => c + c).join("");
+  const n = parseInt(h.slice(0, 6), 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return 0.299 * r + 0.587 * g + 0.114 * b < 110;
+};
+
+const readableInk = (hex, dark) => (dark && isDarkInk(hex) ? "#e7e9ee" : hex);
+
+const drawArrowLabel = (ctx, obj, pts, ink, dark) => {
+  const [mx, my] = arrowMidpoint(pts);
+  const fs = obj.fs || 13;
+  ctx.save();
+  ctx.font = `600 ${fs}px "Segoe UI", system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const w = ctx.measureText(obj.label).width;
+  ctx.fillStyle = dark ? "rgba(27,29,34,0.94)" : "rgba(255,255,255,0.94)";
+  ctx.fillRect(mx - w / 2 - 5, my - fs / 2 - 3, w + 10, fs + 6);
+  ctx.fillStyle = ink;
+  ctx.fillText(obj.label, mx, my);
+  ctx.restore();
+};
+
+export const drawDoc = (ctx, doc, opts = {}) => {
+  for (const o of doc) drawObject(ctx, o, doc, opts);
 };
 
 /* -------------------------------- hit testing ------------------------------- */
@@ -299,9 +439,10 @@ export const objectAt = (doc, wx, wy) => {
     if (wx < b.x || wx > b.x + b.w || wy < b.y || wy > b.y + b.h) continue;
     if (isBoxLike(o)) return o;
     if (isArrow(o)) {
-      const [x1, y1] = resolveAnchor(o.from, doc);
-      const [x2, y2] = resolveAnchor(o.to, doc);
-      if (distToSegment(wx, wy, x1, y1, x2, y2) <= HIT_TOLERANCE + (o.sw || 2)) return o;
+      const pts = arrowPoints(o, doc);
+      for (let j = 1; j < pts.length; j++) {
+        if (distToSegment(wx, wy, ...pts[j - 1], ...pts[j]) <= HIT_TOLERANCE + (o.sw || 2)) return o;
+      }
     } else if (o.type === "pen") {
       for (let j = 1; j < o.points.length; j++) {
         if (distToSegment(wx, wy, ...o.points[j - 1], ...o.points[j]) <= HIT_TOLERANCE + (o.sw || 2))
@@ -325,11 +466,19 @@ export const handleAt = (obj, doc, wx, wy, zoom) => {
   if (!isBoxLike(obj)) return null;
   const b = objectBounds(obj, doc);
   const tol = 10 / zoom;
-  const anchorEnds = [
+  const cx = b.x + b.w / 2;
+  const cy = b.y + b.h / 2;
+  const handles = [
     { dir: "nw", x: b.x, y: b.y },
+    { dir: "n", x: cx, y: b.y },
+    { dir: "ne", x: b.x + b.w, y: b.y },
+    { dir: "e", x: b.x + b.w, y: cy },
     { dir: "se", x: b.x + b.w, y: b.y + b.h },
+    { dir: "s", x: cx, y: b.y + b.h },
+    { dir: "sw", x: b.x, y: b.y + b.h },
+    { dir: "w", x: b.x, y: cy },
   ];
-  for (const h of anchorEnds) {
+  for (const h of handles) {
     if (Math.abs(wx - h.x) <= tol && Math.abs(wy - h.y) <= tol) return h.dir;
   }
   return null;
@@ -338,17 +487,17 @@ export const handleAt = (obj, doc, wx, wy, zoom) => {
 export const computeResize = (dir, start, [x1, y1], [x2, y2]) => {
   const dx = x2 - x1;
   const dy = y2 - y1;
-  let { x, y, w, h } = start;
-  if (dir === "nw") {
-    x += Math.min(dx, w - MIN_SIZE);
-    y += Math.min(dy, h - MIN_SIZE);
-    w -= Math.min(dx, w - MIN_SIZE);
-    h -= Math.min(dy, h - MIN_SIZE);
-  } else {
-    w = Math.max(MIN_SIZE, w + dx);
-    h = Math.max(MIN_SIZE, h + dy);
-  }
-  return { x, y, w, h };
+  let left = start.x;
+  let top = start.y;
+  let right = start.x + start.w;
+  let bottom = start.y + start.h;
+
+  if (dir.includes("w")) left = Math.min(start.x + dx, right - MIN_SIZE);
+  if (dir.includes("e")) right = Math.max(start.x + start.w + dx, left + MIN_SIZE);
+  if (dir.includes("n")) top = Math.min(start.y + dy, bottom - MIN_SIZE);
+  if (dir.includes("s")) bottom = Math.max(start.y + start.h + dy, top + MIN_SIZE);
+
+  return { x: left, y: top, w: right - left, h: bottom - top };
 };
 
 /* --------------------------- export / import helpers -------------------------- */
@@ -369,7 +518,136 @@ export const docBounds = (doc) => {
   return { x: merged.minX, y: merged.minY, w: merged.maxX - merged.minX, h: merged.maxY - merged.minY };
 };
 
-export const exportPNG = (doc) => {
+export const exportSVG = (doc, { background = "#ffffff", padding = 48, dark = false } = {}) => {
+  const b = docBounds(doc);
+  const width = Math.max(b.w + padding * 2, 64);
+  const height = Math.max(b.h + padding * 2, 64);
+  const vx = b.x - padding;
+  const vy = b.y - padding;
+  const esc = (s) =>
+    String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  const color = (v, fallback) => (typeof v === "string" && /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : fallback);
+  const inkOf = (o) => {
+    const base = color(o.stroke, "#1f2328");
+    if (!dark) return base;
+    if (o.fill && !isDarkInk(o.fill)) return base;
+    return readableInk(base, true);
+  };
+  const dashAttr = (o) => (o.dash ? ` stroke-dasharray="${esc(o.dash)}"` : "");
+  const strokeAttrs = (o) =>
+    `fill="${esc(o.fill || "none")}" stroke="${esc(inkOf(o))}" stroke-width="${o.sw || 2}"${dashAttr(o)}`;
+
+  const shapeSvg = (o) => {
+    if (o.type === "rect") {
+      return `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" ${strokeAttrs(o)}/>`;
+    }
+    if (o.type === "rounded") {
+      const r = Math.min(10, o.w / 2, o.h / 2);
+      return `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" rx="${r}" ${strokeAttrs(o)}/>`;
+    }
+    if (o.type === "ellipse") {
+      return `<ellipse cx="${o.x + o.w / 2}" cy="${o.y + o.h / 2}" rx="${o.w / 2}" ry="${o.h / 2}" ${strokeAttrs(o)}/>`;
+    }
+    if (o.type === "diamond") {
+      const pts = [
+        [o.x + o.w / 2, o.y],
+        [o.x + o.w, o.y + o.h / 2],
+        [o.x + o.w / 2, o.y + o.h],
+        [o.x, o.y + o.h / 2],
+      ];
+      return `<polygon points="${pts.map((p) => p.join(",")).join(" ")}" ${strokeAttrs(o)}/>`;
+    }
+    // cylinder / database
+    const ry = Math.min(o.h / 4, 16);
+    const d = `M ${o.x} ${o.y + ry} A ${o.w / 2} ${ry} 0 0 1 ${o.x + o.w} ${o.y + ry} L ${o.x + o.w} ${o.y + o.h - ry} A ${o.w / 2} ${ry} 0 0 1 ${o.x} ${o.y + o.h - ry} Z`;
+    return `<path d="${d}" ${strokeAttrs(o)}/><ellipse cx="${o.x + o.w / 2}" cy="${o.y + ry}" rx="${o.w / 2}" ry="${ry}" fill="none" stroke="${esc(inkOf(o))}" stroke-width="${o.sw || 2}"${dashAttr(o)}/>`;
+  };
+
+  const approxWidth = (text, fs) => String(text).length * fs * 0.56;
+  const wrap = (text, maxWidth, fs) => {
+    const out = [];
+    const perLine = Math.max(4, Math.floor(maxWidth / (fs * 0.56)));
+    for (const raw of String(text).split("\n")) {
+      let line = "";
+      for (const word of raw.split(" ")) {
+        const next = line ? `${line} ${word}` : word;
+        if (next.length <= perLine) line = next;
+        else {
+          if (line) out.push(line);
+          line = word;
+        }
+      }
+      out.push(line);
+    }
+    return out;
+  };
+
+  const textSvg = (o) => {
+    if (!o.text) return "";
+    const fs = o.fs || 16;
+    const lines = wrap(o.text, Math.max(o.w - 12, 20), fs);
+    const lineH = fs * 1.3;
+    const startY = o.y + o.h / 2 - ((lines.length - 1) * lineH) / 2;
+    return lines
+      .map(
+        (line, i) =>
+          `<text x="${o.x + o.w / 2}" y="${startY + i * lineH}" fill="${esc(inkOf(o))}" font-family="Segoe UI, system-ui, sans-serif" font-size="${fs}" font-weight="600" text-anchor="middle" dominant-baseline="middle">${esc(line)}</text>`
+      )
+      .join("");
+  };
+
+  const arrowSvg = (o) => {
+    const pts = arrowPoints(o, doc);
+    const d = `M ${pts.map((p) => p.join(" ")).join(" L ")}`;
+    let head = "";
+    if (o.head) {
+      const [x1, y1] = pts[pts.length - 2];
+      const [x2, y2] = pts[pts.length - 1];
+      head += arrowHeadSvg(x1, y1, x2, y2, o);
+    }
+    if (o.headStart) {
+      const [x1, y1] = pts[1];
+      const [x2, y2] = pts[0];
+      head += arrowHeadSvg(x1, y1, x2, y2, o);
+    }
+    let label = "";
+    if (o.label) {
+      const [mx, my] = arrowMidpoint(pts);
+      const fs = o.fs || 13;
+      const w = approxWidth(o.label, fs);
+      label = `<rect x="${mx - w / 2 - 5}" y="${my - fs / 2 - 3}" width="${w + 10}" height="${fs + 6}" fill="${dark ? "#1b1d22" : "#ffffff"}" opacity="0.94"/><text x="${mx}" y="${my}" fill="${esc(inkOf(o))}" font-family="Segoe UI, system-ui, sans-serif" font-size="${fs}" font-weight="600" text-anchor="middle" dominant-baseline="middle">${esc(o.label)}</text>`;
+    }
+    return `<path d="${d}" fill="none" stroke="${esc(inkOf(o))}" stroke-width="${o.sw || 2}" stroke-linecap="round" stroke-linejoin="round"${dashAttr(o)}/>${head}${label}`;
+  };
+
+  const arrowHeadSvg = (x1, y1, x2, y2, o) => {
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const size = 9 + (o.sw || 2) * 1.5;
+    const p1 = [x2 - size * Math.cos(angle - Math.PI / 7), y2 - size * Math.sin(angle - Math.PI / 7)];
+    const p2 = [x2 - size * Math.cos(angle + Math.PI / 7), y2 - size * Math.sin(angle + Math.PI / 7)];
+    return `<path d="M ${x2} ${y2} L ${p1[0]} ${p1[1]} M ${x2} ${y2} L ${p2[0]} ${p2[1]}" fill="none" stroke="${esc(inkOf(o))}" stroke-width="${o.sw || 2}" stroke-linecap="round"/>`;
+  };
+
+  const body = doc
+    .map((o) => {
+      if (isBoxLike(o)) return o.type === "text" ? textSvg(o) : `${shapeSvg(o)}${textSvg(o)}`;
+      if (isArrow(o)) return arrowSvg(o);
+      if (o.type === "pen") {
+        const pts = (o.points || []).map((p) => p.join(",")).join(" ");
+        return `<polyline points="${pts}" fill="none" stroke="${esc(inkOf(o))}" stroke-width="${o.sw || 2}" stroke-linecap="round" stroke-linejoin="round"${dashAttr(o)}/>`;
+      }
+      return "";
+    })
+    .join("");
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${vx} ${vy} ${width} ${height}">${background ? `<rect x="${vx}" y="${vy}" width="${width}" height="${height}" fill="${esc(background)}"/>` : ""}${body}</svg>`;
+};
+
+export const exportPNG = (doc, { background = "#ffffff", dark = false } = {}) => {
   const pad = 48;
   const b = docBounds(doc);
   const scale = 2;
@@ -377,10 +655,13 @@ export const exportPNG = (doc) => {
   canvas.width = Math.max((b.w + pad * 2) * scale, 64);
   canvas.height = Math.max((b.h + pad * 2) * scale, 64);
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (!ctx) return "";
+  if (background) {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
   ctx.setTransform(scale, 0, 0, scale, (pad - b.x) * scale, (pad - b.y) * scale);
-  drawDoc(ctx, doc);
+  drawDoc(ctx, doc, { dark });
   return canvas.toDataURL("image/png");
 };
 

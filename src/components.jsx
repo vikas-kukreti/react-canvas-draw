@@ -18,6 +18,7 @@ export const Icon = {
   arrow: () => <I><path d="M5 12h14M13 6l6 6-6 6" /></I>,
   line: () => <I><path d="M5 19L19 5" /></I>,
   text: () => <I><path d="M4 7V4h16v3M12 4v16M8 20h8" /></I>,
+  comment: () => <I><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></I>,
   undo: () => <I><path d="M3 7v6h6M3 13a9 9 0 1 0 3-7.7L3 13z" /></I>,
   redo: () => <I><path d="M21 7v6h-6M21 13a9 9 0 1 1-3-7.7L21 13z" /></I>,
   trash: () => <I><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" /></I>,
@@ -26,6 +27,7 @@ export const Icon = {
   fit: () => <I><path d="M3 3h6M3 3v6M21 3h-6M21 3v6M3 21h6M3 21v-6M21 21h-6M21 21v-6" /></I>,
   plus: () => <I><path d="M12 5v14M5 12h14" /></I>,
   image: () => <I><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="M21 15l-5-5L5 21" /></I>,
+  svg: () => <I><path d="M16 18l6-6-6-6M8 6l-6 6 6 6" /></I>,
   upload: () => <I><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5-5 5 5M12 5v12" /></I>,
   download: () => <I><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 5v10" /></I>,
   share: () => <I><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="M8.6 10.7l6.8-4.4M8.6 13.3l6.8 4.4" /></I>,
@@ -33,11 +35,14 @@ export const Icon = {
   check: () => <I><path d="M20 6L9 17l-5-5" /></I>,
   link: () => <I><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></I>,
   grid: () => <I><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M3 15h18M9 3v18M15 3v18" /></I>,
+  moon: () => <I><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z" /></I>,
+  sun: () => <I><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></I>,
+  eye: () => <I><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" /><circle cx="12" cy="12" r="3" /></I>,
   menu: () => <I><path d="M4 6h16M4 12h16M4 18h16" /></I>,
   close: () => <I><path d="M6 6l12 12M18 6L6 18" /></I>,
 };
 
-const TOOL_LABELS = {
+export const TOOL_LABELS = {
   [TOOLS.SELECT]: "Select",
   [TOOLS.HAND]: "Pan",
   [TOOLS.PEN]: "Pen",
@@ -49,6 +54,7 @@ const TOOL_LABELS = {
   [TOOLS.ARROW]: "Arrow",
   [TOOLS.LINE]: "Line",
   [TOOLS.TEXT]: "Text",
+  [TOOLS.COMMENT]: "Comment",
 };
 
 const shapeIcon = (type) => {
@@ -64,6 +70,7 @@ const shapeIcon = (type) => {
     case TOOLS.ARROW: return Icon.arrow();
     case TOOLS.LINE: return Icon.line();
     case TOOLS.TEXT: return Icon.text();
+    case TOOLS.COMMENT: return Icon.comment();
     default: return null;
   }
 };
@@ -82,11 +89,15 @@ export const Toolbar = ({
   onClear,
   onExportJSON,
   onExportPNG,
+  onCopyPNG,
+  onExportSVG,
   onImportClick,
   zoom,
   onZoomIn,
   onZoomOut,
   onFit,
+  darkCanvas,
+  onToggleDark,
   open = true,
   onClose,
 }) => {
@@ -95,6 +106,7 @@ export const Toolbar = ({
     { tools: [TOOLS.RECT, TOOLS.ROUNDED, TOOLS.ELLIPSE, TOOLS.DIAMOND, TOOLS.DB], label: "Shapes" },
     { tools: [TOOLS.ARROW, TOOLS.LINE], label: "Connectors" },
     { tools: [TOOLS.PEN, TOOLS.TEXT], label: "Draw" },
+    { tools: [TOOLS.COMMENT], label: "Collaborate" },
   ];
 
   return (
@@ -119,7 +131,7 @@ export const Toolbar = ({
                 key={t}
                 type="button"
                 className={`tool-btn ${tool === t ? "active" : ""}`}
-                title={`${TOOL_LABELS[t]} (key: ${t === TOOLS.SELECT ? "V" : t === TOOLS.PEN ? "P" : t === TOOLS.RECT ? "R" : t === TOOLS.ROUNDED ? "S" : t === TOOLS.ELLIPSE ? "O" : t === TOOLS.DIAMOND ? "D" : t === TOOLS.DB ? "B" : t === TOOLS.ARROW ? "A" : t === TOOLS.LINE ? "L" : t === TOOLS.TEXT ? "T" : t === TOOLS.HAND ? "H" : ""})`}
+                title={`${TOOL_LABELS[t]} (key: ${t === TOOLS.SELECT ? "V" : t === TOOLS.PEN ? "P" : t === TOOLS.RECT ? "R" : t === TOOLS.ROUNDED ? "S" : t === TOOLS.ELLIPSE ? "O" : t === TOOLS.DIAMOND ? "D" : t === TOOLS.DB ? "B" : t === TOOLS.ARROW ? "A" : t === TOOLS.LINE ? "L" : t === TOOLS.TEXT ? "T" : t === TOOLS.HAND ? "H" : t === TOOLS.COMMENT ? "C" : ""})`}
                 onClick={() => onTool(t)}
               >
                 {shapeIcon(t)}
@@ -128,6 +140,44 @@ export const Toolbar = ({
           </div>
         </div>
       ))}
+
+      <div className="toolbar-group">
+        <div className="toolbar-group-title">Connector</div>
+        <div className="toolbar-group-body row">
+          <button
+            type="button"
+            className={`width-btn text-btn ${settings.route !== "elbow" ? "active" : ""}`}
+            onClick={() => onSettings({ ...settings, route: "straight" })}
+            title="Straight connectors"
+          >
+            Straight
+          </button>
+          <button
+            type="button"
+            className={`width-btn text-btn ${settings.route === "elbow" ? "active" : ""}`}
+            onClick={() => onSettings({ ...settings, route: "elbow" })}
+            title="Orthogonal connectors"
+          >
+            Elbow
+          </button>
+          <button
+            type="button"
+            className={`width-btn text-btn ${settings.dash ? "active" : ""}`}
+            onClick={() => onSettings({ ...settings, dash: settings.dash ? "" : "6 4" })}
+            title="Dashed connectors"
+          >
+            Dashed
+          </button>
+          <button
+            type="button"
+            className={`width-btn text-btn ${settings.bothEnds ? "active" : ""}`}
+            onClick={() => onSettings({ ...settings, bothEnds: !settings.bothEnds })}
+            title="Arrowheads on both ends"
+          >
+            Both ends
+          </button>
+        </div>
+      </div>
 
       <div className="toolbar-group">
         <div className="toolbar-group-title">Stroke</div>
@@ -214,6 +264,22 @@ export const Toolbar = ({
       <div className="toolbar-group">
         <div className="toolbar-group-title">View</div>
         <div className="toolbar-group-body row">
+          <button
+            type="button"
+            className={`tool-btn ${settings.snap !== false ? "active" : ""}`}
+            onClick={() => onSettings({ ...settings, snap: settings.snap === false })}
+            title="Snap to grid (hold Alt to disable)"
+          >
+            {Icon.grid()}
+          </button>
+          <button
+            type="button"
+            className={`tool-btn ${darkCanvas ? "active" : ""}`}
+            onClick={onToggleDark}
+            title={darkCanvas ? "Light canvas" : "Dark canvas"}
+          >
+            {darkCanvas ? Icon.sun() : Icon.moon()}
+          </button>
           <button type="button" className="tool-btn" onClick={onZoomIn} title="Zoom in">
             <Icon.zoomIn />
           </button>
@@ -236,6 +302,12 @@ export const Toolbar = ({
           <button type="button" className="tool-btn" onClick={onExportPNG} title="Export PNG">
             {Icon.image()}
           </button>
+          <button type="button" className="tool-btn" onClick={onCopyPNG} title="Copy image to clipboard">
+            {Icon.copy()}
+          </button>
+          <button type="button" className="tool-btn" onClick={onExportSVG} title="Export SVG">
+            {Icon.svg()}
+          </button>
           <button type="button" className="tool-btn" onClick={onImportClick} title="Import JSON">
             {Icon.upload()}
           </button>
@@ -244,7 +316,7 @@ export const Toolbar = ({
 
       <div className="toolbar-footer">
         <span className="kbd-hint">
-          <kbd>V</kbd> select · <kbd>P</kbd> pen · <kbd>R</kbd> rect · <kbd>A</kbd> arrow · <kbd>T</kbd> text · <kbd>Space</kbd> pan
+          <kbd>V</kbd> select · <kbd>P</kbd> pen · <kbd>R</kbd> rect · <kbd>A</kbd> arrow · <kbd>T</kbd> text · <kbd>C</kbd> comment · <kbd>Space</kbd> pan
         </span>
       </div>
     </aside>
@@ -253,12 +325,15 @@ export const Toolbar = ({
 
 export const TopBar = ({
   name,
+  selfColor,
   onNameChange,
   status,
   peers,
   room,
   onCopyLink,
+  onCopyViewLink,
   copied,
+  onFollowPeer,
 }) => {
   return (
     <header className="topbar">
@@ -286,8 +361,11 @@ export const TopBar = ({
         <div className="room-pill">
           {Icon.link()}
           <span className="room-text">room / {room}</span>
-          <button type="button" className="copy-btn" onClick={onCopyLink} title="Copy share link">
+          <button type="button" className="copy-btn" onClick={onCopyLink} title="Copy editable share link">
             {copied ? Icon.check() : Icon.copy()}
+          </button>
+          <button type="button" className="copy-btn" onClick={onCopyViewLink} title="Copy view-only link">
+            {Icon.eye()}
           </button>
         </div>
       </div>
@@ -296,10 +374,20 @@ export const TopBar = ({
         <div className={`status-dot ${status}`} title={status} />
         <span className="status-text">{status}</span>
         <div className="avatars">
-          {peers.map((p, i) => (
-            <span key={i} className="avatar" style={{ backgroundColor: p.color }} title={p.name}>
+          <span className="avatar you" style={{ backgroundColor: selfColor }} title={`${name} (you)`}>
+            {(name || "Y").slice(0, 1).toUpperCase()}
+          </span>
+          {peers.map((p) => (
+            <button
+              type="button"
+              key={p.id}
+              className="avatar"
+              style={{ backgroundColor: p.color }}
+              title={`Follow ${p.name || "guest"}`}
+              onClick={() => onFollowPeer?.(p.id)}
+            >
               {(p.name || "G").slice(0, 1).toUpperCase()}
-            </span>
+            </button>
           ))}
         </div>
       </div>

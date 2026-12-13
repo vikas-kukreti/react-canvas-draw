@@ -2,10 +2,14 @@
  * Collaboration client on top of plain WebSockets.
  *
  * Protocol (JSON over WS at /ws?room=&name=&color=):
- *   server -> client: init {yourId, doc, peers} | op {op, from} |
- *                     cursor {id,x,y} | peer-joined {id,name,color} |
- *                     peer-left {id}
- *   client -> server: op {op} | cursor {x,y}
+ *   server -> client: init {yourId, doc, comments, rev, peers} | op {op, rev} |
+ *                     cursor {id,x,y} | peer-joined | peer-left |
+ *                     peer-presence {id,selection,editing} | reaction | op-rejected
+ *   client -> server: op {op} | cursor {x,y} | presence {selection,editing} |
+ *                     reaction {emoji,x,y}
+ *
+ * Ops issued while the socket is down are queued and replayed after the next
+ * init snapshot, so edits made during a reconnect are not silently lost.
  */
 export const collab = {
   conn: null,
@@ -13,9 +17,13 @@ export const collab = {
   handlers: {},
   myId: null,
   roomId: null,
+  rev: 0,
   retries: 0,
   closed: false,
+  pending: [],
 };
+
+const MAX_PENDING_OPS = 300;
 
 const WS_URL =
   import.meta.env.VITE_WS_URL ||
@@ -30,24 +38,42 @@ const wsUrl = () => {
   return `${WS_URL}?${q}`;
 };
 
-export const connectCollab = ({ roomId, name, color, onInit, onOp, onCursor, onPeers, onStatus }) => {
+export const connectCollab = ({ roomId, name, color, onInit, onOp, onCursor, onPeers, onStatus, onReaction, onRejected }) => {
+  if (collab.conn) {
+    const prev = collab.conn;
+    collab.conn = null;
+    try {
+      prev.close();
+    } catch {
+      /* noop */
+    }
+  }
   collab.roomId = roomId;
   collab.retried = false;
-  collab.handlers = { name, color, onInit, onOp, onCursor, onPeers, onStatus };
+  collab.rev = 0;
+  collab.pending = [];
+  collab.handlers = { name, color, onInit, onOp, onCursor, onPeers, onStatus, onReaction, onRejected };
   return open();
 };
 
 const open = () => {
   collab.closed = false;
-  collab.conn = new WebSocket(wsUrl());
+  const socket = new WebSocket(wsUrl());
+  collab.conn = socket;
+  // Any handler from a superseded socket must be inert. Checking against the
+  // current socket also prevents a late `close` from an old connection (e.g.
+  // after a display-name change) from spawning a competing reconnect.
+  const isCurrent = () => collab.conn === socket;
 
-  collab.conn.onopen = () => {
+  socket.onopen = () => {
+    if (!isCurrent()) return;
     collab.retries = 0;
     collab.status = "connected";
     collab.handlers.onStatus?.(collab.status);
   };
 
-  collab.conn.onmessage = (e) => {
+  socket.onmessage = (e) => {
+    if (!isCurrent()) return;
     let msg;
     try {
       msg = JSON.parse(e.data);
@@ -56,15 +82,32 @@ const open = () => {
     }
     const h = collab.handlers;
     switch (msg.type) {
-      case "init":
+      case "init": {
         collab.myId = msg.yourId;
-        h.onInit?.({ myId: msg.yourId, doc: msg.doc || [], peers: msg.peers || [], reconnect: collab.retried });
-        if (h.onPeers) {
-          h.onPeers(() => peerDiff(msg.peers || []));
+        collab.rev = msg.rev || 0;
+        const queued = collab.pending.splice(0);
+        h.onInit?.({
+          myId: msg.yourId,
+          doc: msg.doc || [],
+          comments: msg.comments || [],
+          rev: msg.rev || 0,
+          peers: msg.peers || [],
+          reconnect: collab.retried,
+          queuedOps: queued.length,
+        });
+        if (h.onPeers) h.onPeers(() => peerDiff(msg.peers || []));
+        // Replay offline work on top of the server snapshot.
+        for (const op of queued) {
+          h.onOp?.(op);
+          if (socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ type: "op", op }));
+          }
         }
         break;
+      }
       case "op":
-        if (msg.from !== collab.myId) h.onOp?.(msg.op, false);
+        collab.rev = msg.rev || collab.rev;
+        if (msg.from !== collab.myId) h.onOp?.(msg.op);
         break;
       case "cursor":
         h.onCursor?.(msg.id, msg.x, msg.y);
@@ -73,8 +116,20 @@ const open = () => {
         if (h.onPeers) {
           h.onPeers((peers) => ({
             ...peers,
-            [msg.id]: { name: msg.name, color: msg.color, x: null, y: null },
+            [msg.id]: { name: msg.name, color: msg.color, x: null, y: null, selection: [], editing: null },
           }));
+        }
+        break;
+      case "peer-presence":
+        if (h.onPeers) {
+          h.onPeers((peers) => {
+            const prev = peers[msg.id];
+            if (!prev) return peers;
+            return {
+              ...peers,
+              [msg.id]: { ...prev, selection: msg.selection || [], editing: msg.editing || null },
+            };
+          });
         }
         break;
       case "peer-left":
@@ -86,25 +141,32 @@ const open = () => {
           });
         }
         break;
+      case "reaction":
+        h.onReaction?.(msg);
+        break;
+      case "op-rejected":
+        h.onRejected?.(msg.error);
+        break;
       default:
         break;
     }
   };
 
-  collab.conn.onclose = () => {
-    if (collab.closed) return;
+  socket.onclose = () => {
+    if (!isCurrent() || collab.closed) return;
     collab.status = "reconnecting";
     collab.handlers.onStatus?.(collab.status);
     const delay = Math.min(1000 * 2 ** collab.retries++, 8000);
     setTimeout(() => {
-      if (!collab.closed) {
+      if (!collab.closed && isCurrent()) {
         collab.retried = true;
         open();
       }
     }, delay);
   };
 
-  collab.conn.onerror = () => {
+  socket.onerror = () => {
+    if (!isCurrent()) return;
     collab.status = "reconnecting";
     collab.handlers.onStatus?.(collab.status);
   };
@@ -115,28 +177,58 @@ collab.retried = false;
 const peerDiff = (fresh) => {
   const map = {};
   for (const p of fresh) {
-    map[p.id] = { name: p.name, color: p.color, x: null, y: null };
+    map[p.id] = {
+      name: p.name,
+      color: p.color,
+      x: null,
+      y: null,
+      selection: p.selection || [],
+      editing: p.editing || null,
+    };
   }
   return map;
 };
 
 export const sendOp = (op) => {
+  if (collab.closed) return;
   if (collab.conn?.readyState === WebSocket.OPEN) {
     collab.conn.send(JSON.stringify({ type: "op", op }));
+    return;
+  }
+  collab.pending.push(op);
+  if (collab.pending.length > MAX_PENDING_OPS) collab.pending.shift();
+};
+
+export const sendPresence = (selection, editing) => {
+  if (collab.conn?.readyState === WebSocket.OPEN) {
+    collab.conn.send(JSON.stringify({ type: "presence", selection, editing }));
+  }
+};
+
+export const sendReaction = (emoji, x, y) => {
+  if (collab.conn?.readyState === WebSocket.OPEN) {
+    collab.conn.send(JSON.stringify({ type: "reaction", emoji, x, y }));
   }
 };
 
 let lastCursor = 0;
 export const sendCursor = (x, y) => {
+  if (collab.conn?.readyState !== WebSocket.OPEN) return;
   const now = performance.now();
   if (now - lastCursor < 50) return;
   lastCursor = now;
-  if (collab.conn?.readyState === WebSocket.OPEN) {
-    collab.conn.send(JSON.stringify({ type: "cursor", x, y }));
-  }
+  collab.conn.send(JSON.stringify({ type: "cursor", x, y }));
 };
 
 export const closeCollab = () => {
   collab.closed = true;
-  collab.conn?.close();
+  collab.pending = [];
+  const conn = collab.conn;
+  // Detach first so a late close/error from this socket is ignored.
+  collab.conn = null;
+  try {
+    conn?.close();
+  } catch {
+    /* noop */
+  }
 };

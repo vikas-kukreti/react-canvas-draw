@@ -10,6 +10,7 @@ export const TOOLS = {
   ARROW: "arrow",
   LINE: "line",
   TEXT: "text",
+  COMMENT: "comment",
 };
 
 export const SHAPES = [
