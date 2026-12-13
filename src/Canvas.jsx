@@ -26,6 +26,10 @@ import { connectCollab, closeCollab, sendOp, sendCursor, sendPresence, sendReact
 import { Icon } from "./components";
 import { TEMPLATES, buildTemplate } from "./diagram/templates";
 
+// Set for the GitHub Pages build, where there is no WebSocket server.
+// The canvas then runs as a local-first demo with browser persistence.
+const STATIC_DEMO = import.meta.env.VITE_STATIC_DEMO === "1";
+
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -101,6 +105,8 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
   const pinchRef = useRef(null);
   const darkRef = useRef(darkCanvas);
   const profileRef = useRef(profile);
+  const demoSaveTimerRef = useRef(null);
+  const demoInitRef = useRef(null);
 
   const [peers, setPeers] = useState({});
   const [editing, setEditing] = useState(null);
@@ -124,6 +130,23 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
 
   const propsRef = useRef({});
   propsRef.current = { onTool, onHistory, onSelect, onPeers, onStatus, onZoom, onToast, onSettings };
+
+  // Static (GitHub Pages) builds have no sync server; persist to localStorage
+  // so the demo survives a refresh.
+  const scheduleDemoSave = () => {
+    if (!STATIC_DEMO) return;
+    if (demoSaveTimerRef.current) clearTimeout(demoSaveTimerRef.current);
+    demoSaveTimerRef.current = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          `sdc:demo:${room}`,
+          JSON.stringify({ objects: docRef.current, comments: commentsRef.current })
+        );
+      } catch {
+        /* storage full or unavailable */
+      }
+    }, 300);
+  };
 
   /* ------------------------------- notify ------------------------------- */
   const notifyHistory = () => {
@@ -612,6 +635,7 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
     }
     setDocCount(docRef.current.length);
     draw();
+    scheduleDemoSave();
   };
 
   const inverseOf = (op) => {
@@ -1796,6 +1820,51 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
   /* -------------------------------- collab ------------------------------- */
   useEffect(() => {
     let disposed = false;
+    if (STATIC_DEMO) {
+      if (demoInitRef.current === room) return undefined;
+      demoInitRef.current = room;
+      if (demoSaveTimerRef.current) {
+        clearTimeout(demoSaveTimerRef.current);
+        demoSaveTimerRef.current = null;
+      }
+      let saved = null;
+      try {
+        saved = JSON.parse(localStorage.getItem(`sdc:demo:${room}`) || "null");
+      } catch {
+        /* corrupt or unavailable storage */
+      }
+      docRef.current = (saved?.objects || []).map(clone);
+      setComments(saved?.comments || []);
+      pastRef.current = [];
+      futureRef.current = [];
+      selRef.current.clear();
+      initCamera();
+      setDocCount(docRef.current.length);
+      propsRef.current.onStatus?.("local");
+      let touted = false;
+      try {
+        touted = sessionStorage.getItem("sdc:demoToasted") === "1";
+      } catch {
+        /* sessionStorage unavailable */
+      }
+      if (!touted) {
+        try {
+          sessionStorage.setItem("sdc:demoToasted", "1");
+        } catch {
+          /* noop */
+        }
+        propsRef.current.onToast?.({
+          message: "Static demo — edits are saved in this browser.",
+          duration: 5200,
+        });
+      }
+      notifySelection();
+      notifyHistory();
+      draw();
+      return () => {
+        disposed = true;
+      };
+    }
     connectCollab({
       roomId: room,
       name: profile.name,

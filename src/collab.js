@@ -24,6 +24,7 @@ export const collab = {
 };
 
 const MAX_PENDING_OPS = 300;
+const STATIC_DEMO = import.meta.env.VITE_STATIC_DEMO === "1";
 
 const WS_URL =
   import.meta.env.VITE_WS_URL ||
@@ -190,7 +191,7 @@ const peerDiff = (fresh) => {
 };
 
 export const sendOp = (op) => {
-  if (collab.closed) return;
+  if (STATIC_DEMO || collab.closed) return;
   if (collab.conn?.readyState === WebSocket.OPEN) {
     collab.conn.send(JSON.stringify({ type: "op", op }));
     return;

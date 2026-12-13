@@ -22,6 +22,7 @@
     "dev": "node server/dev.js",
     "server": "node server/index.js",
     "build": "vite build",
+    "build:pages": "VITE_STATIC_DEMO=1 vite build --base=/react-canvas-draw/ --outDir docs",
     "preview": "vite preview --port 3000",
     "test": "vitest run",
     "test:watch": "vitest"

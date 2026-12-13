@@ -34,6 +34,16 @@ PORT=8081 npm run server   # serves ./dist and the WebSocket endpoint
 
 Rooms are persisted to `./data/rooms` (override with `ROOMS_DIR`). Empty rooms are dropped from memory after six hours but stay on disk. `GET /healthz` reports server status.
 
+## GitHub Pages demo
+
+`docs/` is built and served by GitHub Pages at <https://vikas-kukreti.github.io/react-canvas-draw/>. It runs in static-demo mode: there is no sync server, so edits, comments and view-only links work within a single browser and persist to `localStorage` per room (status indicator shows `local`).
+
+```bash
+npm run build:pages   # VITE_STATIC_DEMO=1, base=/react-canvas-draw/, outputs to docs/
+```
+
+Commit the regenerated `docs/` folder and push to `main`; Pages picks it up automatically.
+
 ## Tests
 
 ```bash
