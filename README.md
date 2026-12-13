@@ -36,7 +36,7 @@ Rooms are persisted to `./data/rooms` (override with `ROOMS_DIR`). Empty rooms a
 
 ## GitHub Pages demo
 
-`docs/` is built and served by GitHub Pages at <https://vikas-kukreti.github.io/react-canvas-draw/>. It runs in static-demo mode: there is no sync server, so edits, comments and view-only links work within a single browser and persist to `localStorage` per room (status indicator shows `local`).
+`docs/` is served by GitHub Pages at <https://vikas-kukreti.github.io/react-canvas-draw/>. This static build saves diagrams and comments per room in this browser's `localStorage`. Choose **New board** to start fresh or reopen one of the three most recent boards. Bookmark a board's URL to return to it in the same browser. To move a diagram to another device, export and import JSON. Live invites require the sync server.
 
 ```bash
 npm run build:pages   # VITE_STATIC_DEMO=1, base=/react-canvas-draw/, outputs to docs/

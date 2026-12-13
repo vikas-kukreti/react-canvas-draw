@@ -48,11 +48,6 @@ describe("Toolbar", () => {
     expect(screen.getByTitle(/Delete selected/)).toBeDisabled();
   });
 
-  it("shows the zoom level", () => {
-    render(<Toolbar {...toolbarProps} zoom={1.75} />);
-    expect(screen.getByText("175%")).toBeInTheDocument();
-  });
-
   it("can be collapsed", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
@@ -69,13 +64,13 @@ describe("TopBar", () => {
         name="Ada"
         onNameChange={() => {}}
         status="connected"
-        peers={[{ name: "Grace", color: "#29a383" }]}
+        peers={[{ id: "grace", name: "Grace", color: "#29a383" }]}
         room="abc123"
         onCopyLink={() => {}}
         copied={false}
       />
     );
-    expect(screen.getByText(/room \/ abc123/)).toBeInTheDocument();
+    expect(screen.getByTitle("Room: abc123")).toBeInTheDocument();
     expect(screen.getByText("connected")).toBeInTheDocument();
     expect(screen.getByText("G")).toBeInTheDocument();
   });

@@ -69,7 +69,50 @@ const stateOf = (o) => {
   return { points: o.points, dash: o.dash };
 };
 
-const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, onToast, onTool, onHistory, onSelect, onPeers, onStatus, onZoom, onSettings, toolbarOpen, readOnly }) => {
+function RecentBoards({ room }) {
+  const [boards] = useState(() => {
+    try {
+      return Object.keys(localStorage)
+        .filter(key => key.startsWith("sdc:demo:") && key !== `sdc:demo:${room}`)
+        .map(key => {
+          const { objects, comments, savedAt, title } = JSON.parse(localStorage.getItem(key));
+          if (!objects?.length && !comments?.length) return null;
+          const id = key.slice("sdc:demo:".length);
+          return { id, savedAt, title: title || objects?.find(o => o.text)?.text || "Untitled" };
+        })
+        .filter(Boolean)
+        .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0)).slice(0, 3);
+    } catch { return []; }
+  });
+  if (!boards.length) return null;
+  return <div className="recent">Recent boards
+    {boards.map(board => (
+      <a key={board.id} href={`#r=${board.id}`} title={board.id}>
+        {board.title} · {board.id.slice(0, 4)}
+      </a>
+    ))}
+  </div>;
+}
+
+function TemplatePreview({ id }) {
+  const chat = id === "chat";
+  const limit = id === "rate-limiter";
+  return <svg className={`preview ${id}`} viewBox="0 0 200 108" aria-hidden="true">
+    <g stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" fill="white">
+      <path d={chat ? "M39 27H58V81H39M58 54H162" : "M38 54H135V27H160M135 54V81H160"} fill="none"/>
+      <path d="m68 50 4 4-4 4" fill="none"/>
+      {chat ? <><path d="M14 16h29v20H25l-7 6v-6h-4z"/><path d="M14 70h29v20h-4v6l-7-6H14z"/></> : <circle cx="28" cy="54" r="12"/>}
+      {limit ? <path d="m97 32 22 22-22 22-22-22z" fill="currentColor"/> : <rect x="76" y="39" width="41" height="30" rx="7" fill="currentColor"/>}
+      <path d={limit ? "m90 54 5 5 9-10" : chat ? "M87 51h19M87 57h12" : "M94 50h-3a4 4 0 0 0 0 8h3m5-8h3a4 4 0 0 1 0 8h-3m-7-4h9"} stroke="white" fill="none"/>
+      <g transform={`translate(158 ${chat ? 42 : 15})`}>
+        <path d="M0 5v16a14 5 0 0 0 28 0V5"/><ellipse cx="14" cy="5" rx="14" ry="5"/><path d="M0 13a14 5 0 0 0 28 0"/>
+      </g>
+      {!chat && <rect x="157" y="70" width="30" height="22" rx="5"/>}
+    </g>
+  </svg>;
+}
+
+const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onImport, onToast, onTool, onHistory, onSelect, onPeers, onStatus, onZoom, onSettings, toolbarOpen, readOnly }) => {
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
   const hostRef = useRef(null);
@@ -101,11 +144,13 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
   const commentLayerRef = useRef(null);
   const minimapRef = useRef(null);
   const minimapAtRef = useRef(0);
+  const minimapTimerRef = useRef(null);
   const pointersRef = useRef(new Map());
   const pinchRef = useRef(null);
   const darkRef = useRef(darkCanvas);
   const profileRef = useRef(profile);
   const demoSaveTimerRef = useRef(null);
+  const demoTitleRef = useRef("");
   const demoInitRef = useRef(null);
 
   const [peers, setPeers] = useState({});
@@ -133,19 +178,31 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
 
   // Static (GitHub Pages) builds have no sync server; persist to localStorage
   // so the demo survives a refresh.
+  const flushDemoSave = () => {
+    if (!demoSaveTimerRef.current) return;
+    clearTimeout(demoSaveTimerRef.current);
+    demoSaveTimerRef.current = null;
+    try {
+      localStorage.setItem(
+        `sdc:demo:${room}`,
+        JSON.stringify({ savedAt: Date.now(), title: demoTitleRef.current, objects: docRef.current, comments: commentsRef.current })
+      );
+      propsRef.current.onStatus?.("local");
+    } catch {
+      propsRef.current.onStatus?.("unsaved");
+      propsRef.current.onToast?.({ message: "Couldn’t save locally. Export JSON to keep your work." });
+    }
+  };
+  useEffect(() => {
+    if (!STATIC_DEMO) return;
+    window.addEventListener("pagehide", flushDemoSave);
+    return () => window.removeEventListener("pagehide", flushDemoSave);
+  }, [room]);
+
   const scheduleDemoSave = () => {
     if (!STATIC_DEMO) return;
-    if (demoSaveTimerRef.current) clearTimeout(demoSaveTimerRef.current);
-    demoSaveTimerRef.current = setTimeout(() => {
-      try {
-        localStorage.setItem(
-          `sdc:demo:${room}`,
-          JSON.stringify({ objects: docRef.current, comments: commentsRef.current })
-        );
-      } catch {
-        /* storage full or unavailable */
-      }
-    }, 300);
+    clearTimeout(demoSaveTimerRef.current);
+    demoSaveTimerRef.current = setTimeout(flushDemoSave, 300);
   };
 
   /* ------------------------------- notify ------------------------------- */
@@ -216,14 +273,14 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
     if (canvas.height !== bh) canvas.height = bh;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const dark = darkRef.current;
-    ctx.fillStyle = dark ? "#15171c" : "#ffffff";
+    ctx.fillStyle = dark ? "#15171c" : "#f8f9fc";
     ctx.fillRect(0, 0, bw, bh);
 
     // dot grid
     const step = GRID_STEP * cam.z;
     if (step >= 9) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = dark ? "#2b3039" : "#dfe3ea";
+      ctx.fillStyle = dark ? "#2b3039" : "#cfd4e0";
       const x0 = Math.floor(-cam.x / step) * step;
       const y0 = Math.floor(-cam.y / step) * step;
       for (let sx = x0; sx <= W; sx += step) {
@@ -463,7 +520,15 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
     const el = minimapRef.current;
     if (!el) return;
     const now = performance.now();
-    if (now - minimapAtRef.current < 160) return;
+    if (now - minimapAtRef.current < 160) {
+      if (!minimapTimerRef.current) {
+        minimapTimerRef.current = setTimeout(() => {
+          minimapTimerRef.current = null;
+          drawMinimap();
+        }, 160 - (now - minimapAtRef.current));
+      }
+      return;
+    }
     minimapAtRef.current = now;
     const W = el.clientWidth;
     const H = el.clientHeight;
@@ -722,6 +787,7 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
     const objects = buildTemplate(id).map(clone);
     setEmptyDismissed(true);
     if (!objects.length) return;
+    demoTitleRef.current = TEMPLATES.find(t => t.id === id)?.name;
     localOp({ type: "restore", objects });
     setTimeout(() => fitView(), 40);
   };
@@ -1089,7 +1155,12 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
     return false;
   };
 
+  useEffect(() => {
+    if (tool !== TOOLS.SELECT) setEmptyDismissed(true);
+  }, [tool]);
+
   const canvasPointerDown = (e) => {
+    if (!readOnly) setEmptyDismissed(true);
     if (e.button === 2) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -1545,6 +1616,8 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
     const typing = tag === "input" || tag === "textarea";
     const meta = e.ctrlKey || e.metaKey;
 
+    if (e.key === "Escape" && !typing && !document.querySelector('[role="dialog"]')) setEmptyDismissed(true);
+    if (e.code === "Space" && tag === "button") return;
     if (e.code === "Space" && !typing) {
       e.preventDefault();
       if (!spaceRef.current) {
@@ -1812,6 +1885,8 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
       window.removeEventListener("keyup", releaseSpace);
       window.removeEventListener("blur", releaseSpace);
       ro.disconnect();
+      clearTimeout(minimapTimerRef.current);
+      minimapTimerRef.current = null;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1833,6 +1908,7 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
       } catch {
         /* corrupt or unavailable storage */
       }
+      demoTitleRef.current = saved?.title || "";
       docRef.current = (saved?.objects || []).map(clone);
       setComments(saved?.comments || []);
       pastRef.current = [];
@@ -1841,23 +1917,6 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
       initCamera();
       setDocCount(docRef.current.length);
       propsRef.current.onStatus?.("local");
-      let touted = false;
-      try {
-        touted = sessionStorage.getItem("sdc:demoToasted") === "1";
-      } catch {
-        /* sessionStorage unavailable */
-      }
-      if (!touted) {
-        try {
-          sessionStorage.setItem("sdc:demoToasted", "1");
-        } catch {
-          /* noop */
-        }
-        propsRef.current.onToast?.({
-          message: "Static demo — edits are saved in this browser.",
-          duration: 5200,
-        });
-      }
       notifySelection();
       notifyHistory();
       draw();
@@ -2056,30 +2115,26 @@ const Canvas = ({ tool, settings, profile, room, apiRef, darkCanvas, onInvite, o
           </div>
         </div>
       )}
-      {docCount === 0 && !emptyDismissed && !readOnly && (
+      {docCount === 0 && tool === TOOLS.SELECT && !emptyDismissed && !readOnly && (
         <div className="empty-state">
           <div className="empty-card">
+            <button className="tool-btn dismiss-start" title="Dismiss (Esc)" onClick={() => setEmptyDismissed(true)}>{Icon.close()}</button>
             <h2>Design your system</h2>
-            <p>Pick a starting point, or draw from scratch. Share the link to collaborate.</p>
+            <p>Start from scratch or explore an editable architecture.</p>
             <div className="template-grid">
-              <button type="button" className="template-card" onClick={() => setEmptyDismissed(true)}>
-                <span className="tpl-icon">{Icon.plus()}</span>
-                <strong>Blank canvas</strong>
-                <small>Start with an empty board</small>
-              </button>
               {TEMPLATES.map((t) => (
                 <button type="button" className="template-card" key={t.id} onClick={() => loadTemplate(t.id)}>
-                  <span className="tpl-icon">{Icon.rounded()}</span>
-                  <strong>{t.name}</strong>
+                  <TemplatePreview id={t.id} />
+                  <strong>{t.name} <span>→</span></strong>
                   <small>{t.description}</small>
                 </button>
               ))}
             </div>
             <div className="empty-actions">
-              <button type="button" onClick={() => onInvite?.()}>
-                {Icon.link()} Copy invite link
-              </button>
+              <button className="primary" onClick={() => setEmptyDismissed(true)}>{Icon.plus()} Blank canvas</button>
+              <button className="import-action" onClick={onImport}>{Icon.upload()} Import JSON</button>
             </div>
+            {STATIC_DEMO && <RecentBoards room={room} />}
           </div>
         </div>
       )}

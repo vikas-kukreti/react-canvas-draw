@@ -102,6 +102,11 @@ const App = () => {
   });
 
   const [viewOnly] = useState(() => /(?:^|[#&?])view=1(?:&|$)/.test(window.location.hash));
+  useEffect(() => {
+    const changeBoard = () => window.location.reload();
+    window.addEventListener("hashchange", changeBoard);
+    return () => window.removeEventListener("hashchange", changeBoard);
+  }, []);
 
   // Debounce the identity used for the collaboration socket so a typo in the
   // name field doesn't reconnect the websocket on every keystroke.
@@ -248,8 +253,10 @@ const App = () => {
   ];
 
   return (
-    <div className="app">
+    <div className={darkCanvas ? "app dark" : "app"}>
       <TopBar
+        onCommands={() => setPaletteOpen(true)}
+        viewOnly={viewOnly}
         name={name}
         selfColor={profile.color}
         onNameChange={onNameChange}
@@ -293,10 +300,6 @@ const App = () => {
           onCopyPNG={() => apiRef.current.copyPNG?.()}
           onExportSVG={() => apiRef.current.exportSVG?.()}
           onImportClick={onImportClick}
-          zoom={zoom}
-          onZoomIn={() => apiRef.current.zoomIn?.()}
-          onZoomOut={() => apiRef.current.zoomOut?.()}
-          onFit={() => apiRef.current.fit?.()}
           darkCanvas={darkCanvas}
           onToggleDark={toggleDark}
           open={toolbarOpen}
@@ -310,7 +313,7 @@ const App = () => {
             room={room}
             apiRef={apiRef}
             darkCanvas={darkCanvas}
-            onInvite={handleCopyLink}
+            onImport={onImportClick}
             onToast={toast}
             onTool={handleTool}
             onHistory={setHist}
@@ -328,7 +331,14 @@ const App = () => {
             readOnly={viewOnly}
           />
         </div>
-        <div className="reaction-bar" role="group" aria-label="Send a reaction">
+        <div className="zoom-dock" role="group" aria-label="Canvas view">
+          <button className="tool-btn" title="Zoom out" onClick={() => apiRef.current.zoomOut?.()}>−</button>
+          <span>{Math.round(zoom * 100)}%</span>
+          <button className="tool-btn" title="Zoom in" onClick={() => apiRef.current.zoomIn?.()}>{Icon.plus()}</button>
+          <button className="tool-btn" title="Fit view" onClick={() => apiRef.current.fit?.()}>{Icon.fit()}</button>
+          <button className="tool-btn" title="Keyboard shortcuts" onClick={() => setShortcutsOpen(true)}>?</button>
+        </div>
+        {peers.length > 0 && !viewOnly && <div className="reaction-bar" role="group" aria-label="Send a reaction">
           {["👍", "🎉", "❤️", "🔥"].map((emoji) => (
             <button
               key={emoji}
@@ -340,7 +350,7 @@ const App = () => {
               {emoji}
             </button>
           ))}
-        </div>
+        </div>}
         <input
           ref={fileInputRef}
           type="file"
@@ -373,14 +383,14 @@ const App = () => {
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
-        actions={viewOnly
+        actions={(viewOnly
           ? paletteActions.filter(
               (a) =>
                 !["Edit", "Tools", "Danger", "Templates"].includes(a.group) &&
                 a.id !== "import" &&
                 a.id !== "copy-link"
             )
-          : paletteActions}
+          : paletteActions).filter(a => import.meta.env.VITE_STATIC_DEMO !== "1" || a.group !== "Share")}
       />
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>

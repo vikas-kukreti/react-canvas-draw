@@ -14,6 +14,15 @@ vi.mock("./collab", () => ({
 import App from "./App";
 
 describe("App shell", () => {
+  it("keeps zoom accessible when the toolbox is hidden", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByTitle("Hide tools"));
+    await user.click(screen.getByTitle("Zoom in"));
+    expect(parseInt(screen.getByRole("group", { name: "Canvas view" }).querySelector("span").textContent)).toBeGreaterThan(100);
+    await user.click(screen.getByTitle("Show tools"));
+  });
+
   it("renders the top bar, toolbar and first-run templates", () => {
     render(<App />);
     expect(screen.getByText("System Design Canvas")).toBeInTheDocument();

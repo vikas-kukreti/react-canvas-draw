@@ -92,21 +92,15 @@ export const Toolbar = ({
   onCopyPNG,
   onExportSVG,
   onImportClick,
-  zoom,
-  onZoomIn,
-  onZoomOut,
-  onFit,
   darkCanvas,
   onToggleDark,
   open = true,
   onClose,
 }) => {
-  const toolGroups = [
-    { tools: [TOOLS.SELECT, TOOLS.HAND], label: "Navigate" },
-    { tools: [TOOLS.RECT, TOOLS.ROUNDED, TOOLS.ELLIPSE, TOOLS.DIAMOND, TOOLS.DB], label: "Shapes" },
-    { tools: [TOOLS.ARROW, TOOLS.LINE], label: "Connectors" },
-    { tools: [TOOLS.PEN, TOOLS.TEXT], label: "Draw" },
-    { tools: [TOOLS.COMMENT], label: "Collaborate" },
+  const tools = [
+    TOOLS.SELECT, TOOLS.HAND, TOOLS.TEXT, TOOLS.PEN,
+    TOOLS.RECT, TOOLS.ROUNDED, TOOLS.ELLIPSE, TOOLS.DIAMOND,
+    TOOLS.DB, TOOLS.ARROW, TOOLS.LINE, TOOLS.COMMENT,
   ];
 
   return (
@@ -122,13 +116,11 @@ export const Toolbar = ({
           {Icon.close()}
         </button>
       </div>
-      {toolGroups.map((g) => (
-        <div className="toolbar-group" key={g.label}>
-          <div className="toolbar-group-title">{g.label}</div>
-          <div className="toolbar-group-body tools">
-            {g.tools.map((t) => (
+      <div className="tool-grid">
+        {tools.map((t) => (
               <button
                 key={t}
+                aria-pressed={tool === t}
                 type="button"
                 className={`tool-btn ${tool === t ? "active" : ""}`}
                 title={`${TOOL_LABELS[t]} (key: ${t === TOOLS.SELECT ? "V" : t === TOOLS.PEN ? "P" : t === TOOLS.RECT ? "R" : t === TOOLS.ROUNDED ? "S" : t === TOOLS.ELLIPSE ? "O" : t === TOOLS.DIAMOND ? "D" : t === TOOLS.DB ? "B" : t === TOOLS.ARROW ? "A" : t === TOOLS.LINE ? "L" : t === TOOLS.TEXT ? "T" : t === TOOLS.HAND ? "H" : t === TOOLS.COMMENT ? "C" : ""})`}
@@ -136,10 +128,8 @@ export const Toolbar = ({
               >
                 {shapeIcon(t)}
               </button>
-            ))}
-          </div>
-        </div>
-      ))}
+        ))}
+      </div>
 
       <div className="toolbar-group">
         <div className="toolbar-group-title">Connector</div>
@@ -280,16 +270,6 @@ export const Toolbar = ({
           >
             {darkCanvas ? Icon.sun() : Icon.moon()}
           </button>
-          <button type="button" className="tool-btn" onClick={onZoomIn} title="Zoom in">
-            <Icon.zoomIn />
-          </button>
-          <button type="button" className="tool-btn" onClick={onZoomOut} title="Zoom out">
-            <Icon.zoomOut />
-          </button>
-          <button type="button" className="tool-btn" onClick={onFit} title="Fit view">
-            {Icon.fit()}
-          </button>
-          <span className="zoom-label">{Math.round(zoom * 100)}%</span>
         </div>
       </div>
 
@@ -314,11 +294,6 @@ export const Toolbar = ({
         </div>
       </div>
 
-      <div className="toolbar-footer">
-        <span className="kbd-hint">
-          <kbd>V</kbd> select · <kbd>P</kbd> pen · <kbd>R</kbd> rect · <kbd>A</kbd> arrow · <kbd>T</kbd> text · <kbd>C</kbd> comment · <kbd>Space</kbd> pan
-        </span>
-      </div>
     </aside>
   );
 };
@@ -334,14 +309,17 @@ export const TopBar = ({
   onCopyViewLink,
   copied,
   onFollowPeer,
+  onCommands,
+  viewOnly,
 }) => {
   return (
     <header className="topbar">
       <div className="topbar-left">
         <div className="brand">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <rect x="3" y="3" width="18" height="18" rx="4" />
-            <path d="M8 12h8M12 8v8" />
+          <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect width="32" height="32" rx="9" fill="currentColor"/>
+            <path d="M8 10h7v12h9M15 10h9" stroke="white" strokeWidth="2"/>
+            <g fill="white"><rect x="5" y="7" width="7" height="7" rx="2"/><rect x="20" y="6" width="7" height="7" rx="2"/><rect x="20" y="19" width="7" height="7" rx="2"/></g>
           </svg>
           <span>System Design Canvas</span>
         </div>
@@ -358,21 +336,15 @@ export const TopBar = ({
       </div>
 
       <div className="topbar-center">
-        <div className="room-pill">
-          {Icon.link()}
-          <span className="room-text">room / {room}</span>
-          <button type="button" className="copy-btn" onClick={onCopyLink} title="Copy editable share link">
-            {copied ? Icon.check() : Icon.copy()}
-          </button>
-          <button type="button" className="copy-btn" onClick={onCopyViewLink} title="Copy view-only link">
-            {Icon.eye()}
-          </button>
-        </div>
+        <button className="commands" onClick={onCommands} title="Search commands (Ctrl or ⌘ + K)">
+          <I><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></I>
+          <span>Commands</span><kbd>Ctrl K</kbd>
+        </button>
       </div>
 
       <div className="topbar-right">
         <div className={`status-dot ${status}`} title={status} />
-        <span className="status-text">{status}</span>
+        <span className="status-text">{status === "local" ? "Saved in this browser" : status}</span>
         <div className="avatars">
           <span className="avatar you" style={{ backgroundColor: selfColor }} title={`${name} (you)`}>
             {(name || "Y").slice(0, 1).toUpperCase()}
@@ -390,6 +362,16 @@ export const TopBar = ({
             </button>
           ))}
         </div>
+        {import.meta.env.VITE_STATIC_DEMO === "1" ? (
+          <a className="primary" href={window.location.pathname}>{Icon.plus()} New board</a>
+        ) : (
+          <div className="share-actions" title={`Room: ${room}`}>
+            {!viewOnly && <button className="primary" onClick={onCopyLink} title="Copy editable share link">
+              {copied ? Icon.check() : Icon.link()} {copied ? "Copied" : "Invite"}
+            </button>}
+            <button className="tool-btn" onClick={onCopyViewLink} title="Copy view-only link">{Icon.eye()}</button>
+          </div>
+        )}
       </div>
     </header>
   );
